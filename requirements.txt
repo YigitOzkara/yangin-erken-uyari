@@ -1,0 +1,9 @@
+pandas
+numpy
+requests
+lightgbm
+scikit-learn
+shap
+joblib
+fastapi
+uvicorn

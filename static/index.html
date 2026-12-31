@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ege Bölgesi Orman Yangını Risk Tahmini ve Erken Uyarı Sistemi</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">🔥</div>
+        <div>
+          <h1>Ege Bölgesi Orman Yangını Erken Uyarı Sistemi</h1>
+          <p class="subtitle">NASA FIRMS (2019–2025) • Open-Meteo • LightGBM &amp; SHAP Açıklanabilir AI</p>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Ana sekmeler">
+        <button class="tab-btn active" data-tab="live" role="tab" aria-selected="true">
+          Canlı Ege Risk Haritası
+        </button>
+        <button class="tab-btn" data-tab="simulator" role="tab" aria-selected="false">
+          Senaryo Simülatörü (What-If)
+        </button>
+        <button class="tab-btn" data-tab="report" role="tab" aria-selected="false">
+          Model &amp; Doğrulama Raporu
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== SEKME 1: CANLI RİSK HARİTASI ==================== -->
+    <section id="tab-live" class="tab-panel active" role="tabpanel">
+      <div class="toolbar">
+        <div class="day-selector" role="group" aria-label="Tahmin günü">
+          <button class="day-btn active" data-offset="0">Bugün</button>
+          <button class="day-btn" data-offset="1">+24 Saat</button>
+          <button class="day-btn" data-offset="2">+48 Saat</button>
+          <span id="target-date-badge" class="date-badge">—</span>
+        </div>
+
+        <div class="toolbar-right">
+          <span id="cache-badge" class="status-pill">—</span>
+          <button id="refresh-btn" class="primary-btn">
+            <span class="btn-icon">↻</span> Verileri Yenile
+          </button>
+        </div>
+      </div>
+
+      <div id="live-error" class="alert-banner error hidden"></div>
+
+      <div class="kpi-grid kpi-3">
+        <div class="kpi-card">
+          <span class="kpi-label">En Yüksek Riskli Bölge</span>
+          <div class="kpi-value-row">
+            <strong id="kpi-highest-name" class="kpi-value">Yükleniyor…</strong>
+          </div>
+          <span id="kpi-highest-meta" class="kpi-sub">—</span>
+        </div>
+
+        <div class="kpi-card">
+          <span class="kpi-label">Kritik / Yüksek Alarm Sayısı</span>
+          <div class="kpi-value-row">
+            <strong id="kpi-alarm-count" class="kpi-value">—</strong>
+            <span id="kpi-avg-pill" class="mini-pill">Ort. —</span>
+          </div>
+          <span id="kpi-band-summary" class="kpi-sub">14 kritik ormanlık takip noktası</span>
+        </div>
+
+        <div class="kpi-card">
+          <span class="kpi-label">Son Güncelleme</span>
+          <div class="kpi-value-row">
+            <strong id="kpi-updated-time" class="kpi-value">—</strong>
+          </div>
+          <span id="kpi-updated-sub" class="kpi-sub">Open-Meteo Forecast (30 dk önbellek)</span>
+        </div>
+      </div>
+
+      <div class="live-layout">
+        <div class="live-left">
+          <div class="card map-card">
+            <div class="card-header">
+              <h2>14 Kritik Ormanlık Takip Noktası</h2>
+              <div class="legend">
+                <span><i class="dot" style="background:#2e7d32"></i>Düşük</span>
+                <span><i class="dot" style="background:#f9a825"></i>Orta</span>
+                <span><i class="dot" style="background:#ef6c00"></i>Yüksek</span>
+                <span><i class="dot" style="background:#c62828"></i>Kritik</span>
+              </div>
+            </div>
+            <div id="ege-map" class="map-box"></div>
+          </div>
+
+          <div class="card points-card">
+            <div class="card-header">
+              <h3>Risk Sıralaması (Tüm Noktalar)</h3>
+              <span class="muted">Detay için satıra veya harita işaretçisine tıklayın</span>
+            </div>
+            <div id="points-list" class="points-list"></div>
+          </div>
+        </div>
+
+        <aside class="card detail-panel">
+          <div class="detail-header">
+            <div>
+              <span id="detail-il" class="eyebrow">—</span>
+              <h2 id="detail-name">Bölge seçiliyor…</h2>
+              <span id="detail-coords" class="muted">—</span>
+            </div>
+            <span id="detail-badge" class="risk-badge">—</span>
+          </div>
+
+          <div class="score-box">
+            <div class="score-main">
+              <span class="score-label">Yangın Risk Skoru</span>
+              <div id="detail-score" class="score-number">—</div>
+            </div>
+            <p id="detail-cal-info" class="cal-meta-line">
+              Kalibre Günlük Olasılık: — &nbsp;|&nbsp; Normal güne göre —x risk
+            </p>
+            <div class="score-bar-wrap">
+              <div class="score-bar-track">
+                <div id="detail-score-fill" class="score-bar-fill"></div>
+                <div id="detail-threshold-mark" class="threshold-mark" title="Karar Eşiği (F2)"></div>
+              </div>
+              <div class="score-scale">
+                <span>0%</span>
+                <span id="detail-threshold-label">Eşik: %58</span>
+                <span>100%</span>
+              </div>
+            </div>
+            <p id="detail-action" class="action-note">—</p>
+          </div>
+
+          <div class="weather-section">
+            <h3>Meteoroloji ve Kuraklık Özet Değerleri</h3>
+            <div id="detail-weather-grid" class="weather-grid"></div>
+          </div>
+
+          <div class="shap-section">
+            <div class="section-head">
+              <h3>Bu Tahmine Özel En Etkili 6 SHAP Faktörü</h3>
+              <span class="shap-legend">
+                <i class="swatch red"></i>Riski artıran
+                <i class="swatch blue"></i>Riski azaltan
+              </span>
+            </div>
+            <div class="chart-box chart-live">
+              <canvas id="live-shap-chart"></canvas>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== SEKME 2: SENARYO SİMÜLATÖRÜ ==================== -->
+    <section id="tab-simulator" class="tab-panel" role="tabpanel">
+      <div class="card preset-bar">
+        <div>
+          <h2>Hazır Test Senaryoları</h2>
+          <p class="muted">Kış aylarında dahi sunum sırasında modeli uç koşullarda canlı test etmek için tek tıkla yükleyin.</p>
+        </div>
+        <div class="preset-buttons">
+          <button class="preset-btn low" data-preset="winter">
+            Kış / Normal Gün
+            <span>Düşük Risk</span>
+          </button>
+          <button class="preset-btn mid" data-preset="summer_humid">
+            Yaz / Nemli Gün
+            <span>Orta Risk</span>
+          </button>
+          <button class="preset-btn crit" data-preset="august_extreme">
+            Ağustos Ekstrem Kuraklık &amp; Rüzgar
+            <span>Kritik Risk</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sim-layout">
+        <div class="card sliders-card">
+          <div class="card-header">
+            <h2>Meteoroloji &amp; Kuraklık Parametreleri</h2>
+            <span class="muted">Değişiklikler anında modele gönderilir</span>
+          </div>
+
+          <div class="slider-list">
+            <label class="slider-item">
+              <div class="slider-top">
+                <span>Maks. Sıcaklık</span>
+                <strong id="val-temp_max">30 °C</strong>
+              </div>
+              <input type="range" id="sim-temp_max" min="0" max="48" step="0.5" value="30" />
+            </label>
+
+            <label class="slider-item">
+              <div class="slider-top">
+                <span>Min. Bağıl Nem</span>
+                <strong id="val-humidity_min">33 %</strong>
+              </div>
+              <input type="range" id="sim-humidity_min" min="5" max="95" step="1" value="33" />
+            </label>
+
+            <label class="slider-item">
+              <div class="slider-top">
+                <span>Maks. Rüzgar Hızı</span>
+                <strong id="val-wind_max">18 km/s</strong>
+              </div>
+              <input type="range" id="sim-wind_max" min="0" max="70" step="1" value="18" />
+            </label>
+
+            <label class="slider-item">
+              <div class="slider-top">
+                <span>Maks. Buhar Basıncı Açığı (VPD)</span>
+                <strong id="val-vpd_max">2.5 kPa</strong>
+              </div>
+              <input type="range" id="sim-vpd_max" min="0.1" max="8.0" step="0.1" value="2.5" />
+            </label>
+
+            <label class="slider-item">
+              <div class="slider-top">
+                <span>Toprak Nemi (0–7 cm eşdeğeri)</span>
+                <strong id="val-soil_moisture">0.17 m³/m³</strong>
+              </div>
+              <input type="range" id="sim-soil_moisture" min="0.05" max="0.45" step="0.01" value="0.17" />
+            </label>
+
+            <label class="slider-item">
+              <div class="slider-top">
+                <span>7 Günlük Toplam Yağış</span>
+                <strong id="val-rain_7d">0 mm</strong>
+              </div>
+              <input type="range" id="sim-rain_7d" min="0" max="120" step="0.5" value="0" />
+            </label>
+
+            <label class="slider-item">
+              <div class="slider-top">
+                <span>30 Günlük Toplam Yağış</span>
+                <strong id="val-rain_30d">15 mm</strong>
+              </div>
+              <input type="range" id="sim-rain_30d" min="0" max="250" step="1" value="15" />
+            </label>
+
+            <label class="slider-item">
+              <div class="slider-top">
+                <span>Ardışık Kurak Gün Sayısı (&lt;1 mm)</span>
+                <strong id="val-dry_spell_days">11 gün</strong>
+              </div>
+              <input type="range" id="sim-dry_spell_days" min="0" max="90" step="1" value="11" />
+            </label>
+
+            <label class="slider-item">
+              <div class="slider-top">
+                <span>Ay (Mevsimsellik: sin/cos otomatik)</span>
+                <strong id="val-month">7 — Temmuz</strong>
+              </div>
+              <input type="range" id="sim-month" min="1" max="12" step="1" value="7" />
+            </label>
+          </div>
+        </div>
+
+        <div class="sim-right">
+          <div id="sim-score-card" class="card sim-score-card">
+            <div class="sim-score-top">
+              <div>
+                <span class="eyebrow">Simülasyon Tahmini</span>
+                <div class="sim-big-score">
+                  <strong id="sim-score">—</strong>
+                  <span id="sim-badge" class="risk-badge">—</span>
+                </div>
+                <p id="sim-cal-info" class="cal-meta-line">
+                  Kalibre Günlük Olasılık: — &nbsp;|&nbsp; Normal güne göre —x risk
+                </p>
+              </div>
+              <div class="sim-threshold-info">
+                <span class="muted">Erken Uyarı Eşiği</span>
+                <strong id="sim-threshold-text">%58.0</strong>
+              </div>
+            </div>
+
+            <div class="score-bar-track">
+              <div id="sim-score-fill" class="score-bar-fill"></div>
+              <div id="sim-threshold-mark" class="threshold-mark"></div>
+            </div>
+
+            <div id="sim-alert-box" class="alert-banner info">
+              Senaryo hesaplanıyor…
+            </div>
+
+            <div id="sim-derived-row" class="derived-row"></div>
+          </div>
+
+          <div class="card">
+            <div class="section-head">
+              <h3>Tüm Özelliklerin Canlı SHAP Katkıları (13 Özellik)</h3>
+              <span class="shap-legend">
+                <i class="swatch red"></i>Riski artıran
+                <i class="swatch blue"></i>Riski azaltan
+              </span>
+            </div>
+            <div class="chart-box chart-sim">
+              <canvas id="sim-shap-chart"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SEKME 3: MODEL & DOĞRULAMA RAPORU ==================== -->
+    <section id="tab-report" class="tab-panel" role="tabpanel">
+      <div class="report-intro card">
+        <div>
+          <h2>2025 Final Test Performansı ve Kronolojik Doğrulama</h2>
+          <p id="report-split-text" class="muted">Model meta verileri yükleniyor…</p>
+        </div>
+        <div id="report-meta-pills" class="meta-pills"></div>
+      </div>
+
+      <div id="report-kpi-grid" class="kpi-grid kpi-6"></div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Model Karşılaştırma Tablosu (2025 Hiç Dokunulmamış Test Seti)</h3>
+          <span class="muted">Dummy modelin %99.63 doğruluğu 54 yangının 0'ını yakalayarak Accuracy yanılgısını gösterir</span>
+        </div>
+        <div class="table-wrap">
+          <table id="comparison-table" class="data-table">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Eşik</th>
+                <th>PR-AUC</th>
+                <th>ROC-AUC</th>
+                <th>Accuracy</th>
+                <th>Recall</th>
+                <th>Precision</th>
+                <th>F1</th>
+                <th>F2</th>
+                <th>TP</th>
+                <th>FP</th>
+                <th>FN</th>
+                <th>TN</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Risk Seviyesi Eşik Bantları</h3>
+          <span class="muted">2024 Validation setinde F2-Score maksimizasyonu ile belirlenmiştir</span>
+        </div>
+        <div id="risk-bands-grid" class="bands-grid"></div>
+      </div>
+
+      <div id="calibration-summary-card" class="card">
+        <div class="card-header">
+          <h3>Olasılık Kalibrasyonu Özeti (Platt Scaling — 2025 Test)</h3>
+          <span id="cal-method-pill" class="meta-pill">Platt Scaling (2024 Val)</span>
+        </div>
+        <div id="cal-summary-grid" class="cal-summary-grid"></div>
+      </div>
+
+      <div class="artifact-grid">
+        <figure class="card artifact-card">
+          <figcaption>
+            <h3>Precision-Recall Eğrisi (2025 Test)</h3>
+            <p class="muted">Baseline vs LightGBM — seçilen F2 eşiği ve varsayılan 0.50 noktası</p>
+          </figcaption>
+          <img id="img-pr-curve" alt="2025 Precision-Recall Eğrisi" loading="lazy" />
+        </figure>
+
+        <figure class="card artifact-card">
+          <figcaption>
+            <h3>Confusion Matrix (2025 Test)</h3>
+            <p class="muted">Seçilen F2 eşiğinde TP, FP, FN ve TN dağılımı</p>
+          </figcaption>
+          <img id="img-cm" alt="2025 Confusion Matrix" loading="lazy" />
+        </figure>
+
+        <figure class="card artifact-card">
+          <figcaption>
+            <h3>Global SHAP Özellik Önemi (Bar)</h3>
+            <p class="muted">2025 Test setinde ortalama |SHAP| katkısına göre sıralama</p>
+          </figcaption>
+          <img id="img-shap-bar" alt="SHAP Global Bar Grafiği" loading="lazy" />
+        </figure>
+
+        <figure class="card artifact-card">
+          <figcaption>
+            <h3>SHAP Beeswarm (Özellik Yönü)</h3>
+            <p class="muted">Düşük nem, yüksek rüzgar ve VPD değerlerinin risk üzerindeki yönü</p>
+          </figcaption>
+          <img id="img-shap-beeswarm" alt="SHAP Beeswarm Grafiği" loading="lazy" />
+        </figure>
+
+        <figure class="card artifact-card artifact-wide">
+          <figcaption>
+            <h3>Kalibrasyon Eğrisi (Reliability Diagram — 2025 Test)</h3>
+            <p class="muted">Ham LightGBM olasılıklarının Platt Scaling sonrası gerçek 2025 yangın oranlarına uyumu (sol: 0–1 ölçek, sağ: nadir olay yakınlaştırması)</p>
+          </figcaption>
+          <img id="img-calibration-curve" alt="2025 Platt Scaling Kalibrasyon Eğrisi" loading="lazy" />
+        </figure>
+      </div>
+    </section>
+  </main>
+
+  <!-- Lightbox modal (rapor görsellerini büyütmek için) -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Grafik büyütme">
+    <button id="lightbox-close" class="lightbox-close" aria-label="Kapat">×</button>
+    <img id="lightbox-img" alt="Büyütülmüş grafik" />
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" crossorigin=""></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

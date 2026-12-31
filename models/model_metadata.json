@@ -1,0 +1,364 @@
+{
+  "model_type": "LightGBMClassifier",
+  "created_at": "2026-12-30T15:00:25.368018+00:00",
+  "dataset_path": "data/processed/ege_yangin_dataset.csv",
+  "model_path": "models/lgbm_fire_model.joblib",
+  "feature_names": [
+    "temp_max",
+    "humidity_min",
+    "wind_max",
+    "vpd_max",
+    "soil_moisture",
+    "rain_mm",
+    "rain_7d",
+    "rain_14d",
+    "rain_30d",
+    "temp_mean_7d",
+    "dry_spell_days",
+    "month_sin",
+    "month_cos"
+  ],
+  "excluded_columns": [
+    "grid_lat",
+    "grid_lon",
+    "tarih"
+  ],
+  "target_name": "yangin",
+  "splits": {
+    "train": {
+      "name": "Train (2019-2023)",
+      "start_date": "2019-01-01",
+      "end_date": "2023-12-31",
+      "rows": 73040,
+      "fire_days": 155,
+      "non_fire_days": 72885,
+      "fire_rate_pct": 0.2122
+    },
+    "validation": {
+      "name": "Validation (2024)",
+      "start_date": "2024-01-01",
+      "end_date": "2024-12-31",
+      "rows": 14640,
+      "fire_days": 62,
+      "non_fire_days": 14578,
+      "fire_rate_pct": 0.4235
+    },
+    "test": {
+      "name": "Test (2025)",
+      "start_date": "2025-01-01",
+      "end_date": "2025-12-31",
+      "rows": 14600,
+      "fire_days": 54,
+      "non_fire_days": 14546,
+      "fire_rate_pct": 0.3699
+    }
+  },
+  "lgbm_params": {
+    "objective": "binary",
+    "boost_from_average": false,
+    "n_estimators": 1000,
+    "learning_rate": 0.03,
+    "num_leaves": 15,
+    "max_depth": 4,
+    "min_child_samples": 120,
+    "subsample": 0.8,
+    "subsample_freq": 1,
+    "colsample_bytree": 0.8,
+    "reg_alpha": 2.0,
+    "reg_lambda": 10.0,
+    "scale_pos_weight": 470.2258,
+    "random_state": 42,
+    "n_jobs": -1,
+    "verbosity": -1,
+    "best_iteration": 207,
+    "early_stopping_metric": "average_precision",
+    "early_stopping_rounds": 80
+  },
+  "thresholds": {
+    "default": 0.5,
+    "optimal_threshold_f1": 0.7,
+    "optimal_threshold_f2": 0.58,
+    "secilen_threshold": 0.58,
+    "selection_criterion": "2024 Validation setinde F2-Score maksimizasyonu (erken uyarı için Recall öncelikli)",
+    "val_best_f1_metrics": {
+      "f1": 0.038911,
+      "recall": 0.241935,
+      "precision": 0.021157
+    },
+    "val_best_f2_metrics": {
+      "f2": 0.080506,
+      "recall": 0.451613,
+      "precision": 0.018779
+    }
+  },
+  "metrics": {
+    "dummy_2025_test": {
+      "threshold": null,
+      "accuracy": 0.996301,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "f2": 0.0,
+      "tp": 0,
+      "fp": 0,
+      "tn": 14546,
+      "fn": 54,
+      "pr_auc": null,
+      "roc_auc": null
+    },
+    "baseline_2024_val": {
+      "threshold": 0.5,
+      "accuracy": 0.674795,
+      "precision": 0.008986,
+      "recall": 0.693548,
+      "f1": 0.017743,
+      "f2": 0.042718,
+      "tp": 43,
+      "fp": 4742,
+      "tn": 9836,
+      "fn": 19,
+      "pr_auc": 0.012222,
+      "roc_auc": 0.752687
+    },
+    "baseline_2025_test": {
+      "threshold": 0.5,
+      "accuracy": 0.736301,
+      "precision": 0.011077,
+      "recall": 0.796296,
+      "f1": 0.02185,
+      "f2": 0.052465,
+      "tp": 43,
+      "fp": 3839,
+      "tn": 10707,
+      "fn": 11,
+      "pr_auc": 0.025001,
+      "roc_auc": 0.833747
+    },
+    "lightgbm_2024_val_default": {
+      "threshold": 0.5,
+      "accuracy": 0.85847,
+      "precision": 0.014961,
+      "recall": 0.5,
+      "f1": 0.029053,
+      "f2": 0.06681,
+      "tp": 31,
+      "fp": 2041,
+      "tn": 12537,
+      "fn": 31,
+      "pr_auc": 0.018293,
+      "roc_auc": 0.798544
+    },
+    "lightgbm_2024_val_selected": {
+      "threshold": 0.58,
+      "accuracy": 0.897746,
+      "precision": 0.018779,
+      "recall": 0.451613,
+      "f1": 0.036059,
+      "f2": 0.080506,
+      "tp": 28,
+      "fp": 1463,
+      "tn": 13115,
+      "fn": 34,
+      "pr_auc": 0.018293,
+      "roc_auc": 0.798544
+    },
+    "lightgbm_2025_test_default": {
+      "threshold": 0.5,
+      "accuracy": 0.906644,
+      "precision": 0.023307,
+      "recall": 0.592593,
+      "f1": 0.044849,
+      "f2": 0.100692,
+      "tp": 32,
+      "fp": 1341,
+      "tn": 13205,
+      "fn": 22,
+      "pr_auc": 0.018362,
+      "roc_auc": 0.838057
+    },
+    "lightgbm_2025_test_f1": {
+      "threshold": 0.7,
+      "accuracy": 0.964384,
+      "precision": 0.022541,
+      "recall": 0.203704,
+      "f1": 0.04059,
+      "f2": 0.078125,
+      "tp": 11,
+      "fp": 477,
+      "tn": 14069,
+      "fn": 43,
+      "pr_auc": 0.018362,
+      "roc_auc": 0.838057
+    },
+    "lightgbm_2025_test_selected": {
+      "threshold": 0.58,
+      "accuracy": 0.933356,
+      "precision": 0.026777,
+      "recall": 0.481481,
+      "f1": 0.050732,
+      "f2": 0.10952,
+      "tp": 26,
+      "fp": 945,
+      "tn": 13601,
+      "fn": 28,
+      "pr_auc": 0.018362,
+      "roc_auc": 0.838057
+    }
+  },
+  "shap_feature_importance": [
+    {
+      "rank": 1,
+      "feature": "humidity_min",
+      "label_tr": "Min. Bağıl Nem (%)",
+      "mean_abs_shap": 0.870121,
+      "share_pct": 27.33
+    },
+    {
+      "rank": 2,
+      "feature": "rain_7d",
+      "label_tr": "7 Günlük Yağış (mm)",
+      "mean_abs_shap": 0.371655,
+      "share_pct": 11.67
+    },
+    {
+      "rank": 3,
+      "feature": "wind_max",
+      "label_tr": "Maks. Rüzgar (km/s)",
+      "mean_abs_shap": 0.249534,
+      "share_pct": 7.84
+    },
+    {
+      "rank": 4,
+      "feature": "soil_moisture",
+      "label_tr": "Toprak Nemi (0–7 cm)",
+      "mean_abs_shap": 0.240969,
+      "share_pct": 7.57
+    },
+    {
+      "rank": 5,
+      "feature": "month_sin",
+      "label_tr": "Ay (sin)",
+      "mean_abs_shap": 0.233592,
+      "share_pct": 7.34
+    },
+    {
+      "rank": 6,
+      "feature": "rain_30d",
+      "label_tr": "30 Günlük Yağış (mm)",
+      "mean_abs_shap": 0.23216,
+      "share_pct": 7.29
+    },
+    {
+      "rank": 7,
+      "feature": "dry_spell_days",
+      "label_tr": "Ardışık Kurak Gün Sayısı",
+      "mean_abs_shap": 0.214766,
+      "share_pct": 6.75
+    },
+    {
+      "rank": 8,
+      "feature": "rain_14d",
+      "label_tr": "14 Günlük Yağış (mm)",
+      "mean_abs_shap": 0.191834,
+      "share_pct": 6.02
+    },
+    {
+      "rank": 9,
+      "feature": "vpd_max",
+      "label_tr": "Maks. VPD (kPa)",
+      "mean_abs_shap": 0.181384,
+      "share_pct": 5.7
+    },
+    {
+      "rank": 10,
+      "feature": "month_cos",
+      "label_tr": "Ay (cos)",
+      "mean_abs_shap": 0.158176,
+      "share_pct": 4.97
+    },
+    {
+      "rank": 11,
+      "feature": "temp_mean_7d",
+      "label_tr": "7 Günlük Ort. Maks. Sıcaklık (°C)",
+      "mean_abs_shap": 0.157531,
+      "share_pct": 4.95
+    },
+    {
+      "rank": 12,
+      "feature": "temp_max",
+      "label_tr": "Maks. Sıcaklık (°C)",
+      "mean_abs_shap": 0.06451,
+      "share_pct": 2.03
+    },
+    {
+      "rank": 13,
+      "feature": "rain_mm",
+      "label_tr": "Günlük Yağış (mm)",
+      "mean_abs_shap": 0.017785,
+      "share_pct": 0.56
+    }
+  ],
+  "risk_levels": [
+    {
+      "level": "Düşük",
+      "min_prob": 0.0,
+      "max_prob": 0.29,
+      "range_label": "0.00 – <0.29",
+      "color": "#2e7d32",
+      "action": "Rutin izleme."
+    },
+    {
+      "level": "Orta",
+      "min_prob": 0.29,
+      "max_prob": 0.58,
+      "range_label": "0.29 – <0.58",
+      "color": "#f9a825",
+      "action": "Saha dikkati ve meteorolojik takip."
+    },
+    {
+      "level": "Yüksek",
+      "min_prob": 0.58,
+      "max_prob": 0.79,
+      "range_label": "0.58 – <0.79",
+      "color": "#ef6c00",
+      "action": "Erken uyarı aktif; devriye ve müdahale hazırlığı."
+    },
+    {
+      "level": "Kritik",
+      "min_prob": 0.79,
+      "max_prob": 1.0,
+      "range_label": "0.79 – 1.00",
+      "color": "#c62828",
+      "action": "En üst alarm; yangın riski kısıtlamaları ve teyakkuz."
+    }
+  ],
+  "artifacts": {
+    "pr_curve_2025": "models/artifacts/pr_curve_2025.png",
+    "confusion_matrix_2025": "models/artifacts/confusion_matrix_2025.png",
+    "shap_summary_bar": "models/artifacts/shap_summary_bar.png",
+    "shap_beeswarm": "models/artifacts/shap_beeswarm.png",
+    "calibration_curve_2025": "models/artifacts/calibration_curve_2025.png"
+  },
+  "calibration": {
+    "method": "Platt Scaling (2024 Val)",
+    "calibrator_path": "models/platt_calibrator.joblib",
+    "platt_coef": 0.641812,
+    "platt_intercept": -4.696887,
+    "baseline_prevalence_2025": 0.003699,
+    "raw_brier": 0.067061,
+    "calibrated_brier": 0.003667,
+    "brier_improvement_pct": 94.53,
+    "raw_logloss": 0.225258,
+    "calibrated_logloss": 0.021578,
+    "logloss_improvement_pct": 90.42,
+    "raw_ece": 0.154026,
+    "calibrated_ece": 0.000161,
+    "raw_mean_prob": 0.157725,
+    "calibrated_mean_prob": 0.003537,
+    "raw_roc_auc": 0.838057,
+    "calibrated_roc_auc": 0.838057,
+    "raw_pr_auc": 0.018362,
+    "calibrated_pr_auc": 0.018362,
+    "curve_url": "/artifacts/calibration_curve_2025.png"
+  }
+}
