@@ -11,6 +11,7 @@ Sağlanan endpoint'ler:
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -37,12 +38,32 @@ STATIC_DIR = PROJECT_ROOT / "static"
 MODEL_PATH = MODELS_DIR / "lgbm_fire_model.joblib"
 CALIBRATOR_PATH = MODELS_DIR / "platt_calibrator.joblib"
 METADATA_PATH = MODELS_DIR / "model_metadata.json"
+SNAPSHOT_PATH = MODELS_DIR / "fallback_live_snapshot.json"
 
 OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 ISTANBUL_TZ = ZoneInfo("Europe/Istanbul")
-CACHE_TTL_SECONDS = 1800  # 30 dakika
+CACHE_TTL_SECONDS = 7200  # 2 saat
 REQUEST_TIMEOUT_SEC = 30
 BACKOFF_SECONDS = [2, 5]
+MAX_RETRY_AFTER_SEC = 10
+RETRY_AFTER_BAIL_THRESHOLD_SEC = 15
+
+STALE_CACHE_WARNING = (
+    "Open-Meteo hız limiti nedeniyle önbellekteki son meteoroloji verisi gösteriliyor."
+)
+FALLBACK_SNAPSHOT_WARNING = (
+    "Open-Meteo hız limiti nedeniyle son kayıtlı meteoroloji verisi gösteriliyor."
+)
+
+DAILY_RAW_COLUMNS = [
+    "tarih",
+    "temp_max",
+    "humidity_min",
+    "wind_max",
+    "vpd_max",
+    "soil_moisture",
+    "rain_mm",
+]
 
 FORECAST_HOURLY_VARS = [
     "temperature_2m",
@@ -258,7 +279,7 @@ def format_shap_factors(
     return factors
 
 
-def _compute_daily_features_from_hourly(hourly_dict: dict[str, Any]) -> pd.DataFrame:
+def _aggregate_daily_from_hourly(hourly_dict: dict[str, Any]) -> pd.DataFrame:
     hourly_df = pd.DataFrame(hourly_dict)
     hourly_df["tarih"] = hourly_df["time"].astype(str).str.slice(0, 10)
 
@@ -312,6 +333,24 @@ def _compute_daily_features_from_hourly(hourly_dict: dict[str, Any]) -> pd.DataF
     daily[numeric_cols] = daily[numeric_cols].ffill().bfill()
     daily["soil_moisture"] = daily["soil_moisture"].fillna(DEFAULT_SOIL_MOISTURE)
     daily["rain_mm"] = daily["rain_mm"].fillna(0.0)
+    return daily[DAILY_RAW_COLUMNS].copy()
+
+
+def _add_rolling_features(daily_raw: pd.DataFrame) -> pd.DataFrame:
+    daily = daily_raw.sort_values("tarih").reset_index(drop=True).copy()
+    numeric_cols = [
+        "temp_max",
+        "humidity_min",
+        "wind_max",
+        "vpd_max",
+        "soil_moisture",
+        "rain_mm",
+    ]
+    for col in numeric_cols:
+        daily[col] = pd.to_numeric(daily[col], errors="coerce")
+    daily[numeric_cols] = daily[numeric_cols].ffill().bfill()
+    daily["soil_moisture"] = daily["soil_moisture"].fillna(DEFAULT_SOIL_MOISTURE)
+    daily["rain_mm"] = daily["rain_mm"].fillna(0.0)
 
     # Faz 1 ile birebir aynı feature engineering
     daily["rain_7d"] = daily["rain_mm"].rolling(window=7, min_periods=1).sum()
@@ -329,7 +368,73 @@ def _compute_daily_features_from_hourly(hourly_dict: dict[str, Any]) -> pd.DataF
     return daily
 
 
+def _save_fallback_snapshot(
+    daily_raw_by_point: dict[str, pd.DataFrame], updated_at: str
+) -> None:
+    """Başarılı canlı çekimi diske atomik olarak yedek snapshot olarak yazar."""
+    try:
+        points_payload: dict[str, Any] = {}
+        for point in MONITORING_POINTS:
+            df_raw = daily_raw_by_point[point["id"]][DAILY_RAW_COLUMNS].copy()
+            for col in ("temp_max", "humidity_min", "wind_max", "vpd_max", "rain_mm"):
+                df_raw[col] = df_raw[col].round(3)
+            df_raw["soil_moisture"] = df_raw["soil_moisture"].round(4)
+            points_payload[point["id"]] = {
+                "name": point["name"],
+                "il": point["il"],
+                "lat": point["lat"],
+                "lon": point["lon"],
+                "daily": df_raw.to_dict(orient="records"),
+            }
+        snapshot = {
+            "updated_at": updated_at,
+            "points": points_payload,
+        }
+        tmp_path = SNAPSHOT_PATH.with_suffix(".json.tmp")
+        tmp_path.write_text(
+            json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        os.replace(tmp_path, SNAPSHOT_PATH)
+    except OSError:
+        # Snapshot yazılamasa da canlı yanıtı bozma
+        pass
+
+
+def _load_fallback_snapshot() -> tuple[dict[str, pd.DataFrame], str] | None:
+    """Disk yedek snapshot'ını okuyup 0/+24/+48 saat özniteliklerini hesaplar."""
+    if not SNAPSHOT_PATH.exists():
+        return None
+    try:
+        snapshot = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+        points_data = snapshot.get("points", {})
+        point_frames: dict[str, pd.DataFrame] = {}
+        for point in MONITORING_POINTS:
+            entry = points_data.get(point["id"])
+            if not entry or not entry.get("daily"):
+                return None
+            df_raw = pd.DataFrame(entry["daily"])[DAILY_RAW_COLUMNS]
+            point_frames[point["id"]] = _add_rolling_features(df_raw)
+        updated_at = str(snapshot.get("updated_at") or datetime.now(ISTANBUL_TZ).isoformat())
+        return point_frames, updated_at
+    except Exception:
+        return None
+
+
+def _parse_retry_after_seconds(response: Any) -> float | None:
+    if response is None or not hasattr(response, "headers"):
+        return None
+    raw_val = response.headers.get("Retry-After")
+    if raw_val is None:
+        return None
+    try:
+        return float(str(raw_val).strip())
+    except ValueError:
+        return None
+
+
 def _fetch_all_points_forecast() -> tuple[dict[str, pd.DataFrame], str]:
+    """14 nokta için Open-Meteo Forecast API'ye TEK toplu (batch) GET isteği atar."""
     params = {
         "latitude": ",".join(f"{p['lat']:.4f}" for p in MONITORING_POINTS),
         "longitude": ",".join(f"{p['lon']:.4f}" for p in MONITORING_POINTS),
@@ -358,59 +463,102 @@ def _fetch_all_points_forecast() -> tuple[dict[str, pd.DataFrame], str]:
         ) as exc:
             last_error = exc
             if attempt >= len(BACKOFF_SECONDS):
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Open-Meteo Forecast API verisi alınamadı: {exc}",
+                raise RuntimeError(
+                    f"Open-Meteo Forecast API verisi alınamadı: {exc}"
                 ) from exc
-            time.sleep(BACKOFF_SECONDS[attempt])
+
+            retry_after = (
+                _parse_retry_after_seconds(exc.response)
+                if isinstance(exc, requests.HTTPError)
+                else None
+            )
+            if retry_after is not None and retry_after > RETRY_AFTER_BAIL_THRESHOLD_SEC:
+                # Uzun Retry-After durumunda Render isteğini bekletmeden fallback'e geç
+                raise RuntimeError(
+                    f"Open-Meteo hız limiti (Retry-After: {retry_after:.0f}s): {exc}"
+                ) from exc
+
+            wait_sec = float(BACKOFF_SECONDS[attempt])
+            if retry_after is not None and retry_after > 0:
+                wait_sec = min(max(wait_sec, retry_after), float(MAX_RETRY_AFTER_SEC))
+            time.sleep(wait_sec)
 
     if payload is None:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Open-Meteo Forecast API boş yanıt döndürdü: {last_error}",
-        )
+        raise RuntimeError(f"Open-Meteo Forecast API boş yanıt döndürdü: {last_error}")
 
+    # Open-Meteo çoklu koordinatta list, tek koordinatta dict döndürür
     items = payload if isinstance(payload, list) else [payload]
     if len(items) != len(MONITORING_POINTS):
-        raise HTTPException(
-            status_code=502,
-            detail=f"Open-Meteo beklenen nokta sayısı ({len(MONITORING_POINTS)}) yerine {len(items)} döndürdü.",
+        raise RuntimeError(
+            f"Open-Meteo beklenen nokta sayısı ({len(MONITORING_POINTS)}) yerine {len(items)} döndürdü."
         )
 
+    daily_raw_by_point: dict[str, pd.DataFrame] = {}
     point_frames: dict[str, pd.DataFrame] = {}
     for point, item in zip(MONITORING_POINTS, items):
         hourly_data = item.get("hourly")
         if not hourly_data or "time" not in hourly_data:
-            raise HTTPException(
-                status_code=502,
-                detail=f"{point['name']} için saatlik Open-Meteo verisi eksik.",
-            )
-        point_frames[point["id"]] = _compute_daily_features_from_hourly(hourly_data)
+            raise RuntimeError(f"{point['name']} için saatlik Open-Meteo verisi eksik.")
+        daily_raw = _aggregate_daily_from_hourly(hourly_data)
+        daily_raw_by_point[point["id"]] = daily_raw
+        point_frames[point["id"]] = _add_rolling_features(daily_raw)
 
     updated_at = datetime.now(ISTANBUL_TZ).isoformat()
+    _save_fallback_snapshot(daily_raw_by_point, updated_at)
     return point_frames, updated_at
 
 
-def get_forecast_frames(force_refresh: bool = False) -> tuple[dict[str, pd.DataFrame], str, bool]:
+def get_forecast_frames(
+    force_refresh: bool = False,
+) -> tuple[dict[str, pd.DataFrame], str, bool, str, str | None]:
+    """4 kademeli veri kaynağı: cache -> live -> stale_cache -> fallback_snapshot."""
     now_ts = time.time()
     with _CACHE_LOCK:
         cache_age = now_ts - float(_FORECAST_CACHE["fetched_at_ts"])
-        has_valid_cache = (
-            _FORECAST_CACHE["point_frames"] is not None and cache_age < CACHE_TTL_SECONDS
-        )
-        if has_valid_cache and not force_refresh:
+        has_any_cache = _FORECAST_CACHE["point_frames"] is not None
+        has_fresh_cache = has_any_cache and cache_age < CACHE_TTL_SECONDS
+        if has_fresh_cache and not force_refresh:
             return (
                 _FORECAST_CACHE["point_frames"],
                 _FORECAST_CACHE["updated_at"],
                 True,
+                "cache",
+                None,
             )
 
-    point_frames, updated_at = _fetch_all_points_forecast()
-    with _CACHE_LOCK:
-        _FORECAST_CACHE["fetched_at_ts"] = time.time()
-        _FORECAST_CACHE["updated_at"] = updated_at
-        _FORECAST_CACHE["point_frames"] = point_frames
-    return point_frames, updated_at, False
+    try:
+        point_frames, updated_at = _fetch_all_points_forecast()
+        with _CACHE_LOCK:
+            _FORECAST_CACHE["fetched_at_ts"] = time.time()
+            _FORECAST_CACHE["updated_at"] = updated_at
+            _FORECAST_CACHE["point_frames"] = point_frames
+        return point_frames, updated_at, False, "live", None
+    except Exception as exc:
+        with _CACHE_LOCK:
+            if _FORECAST_CACHE["point_frames"] is not None:
+                return (
+                    _FORECAST_CACHE["point_frames"],
+                    _FORECAST_CACHE["updated_at"],
+                    True,
+                    "stale_cache",
+                    STALE_CACHE_WARNING,
+                )
+
+        fallback = _load_fallback_snapshot()
+        if fallback is not None:
+            fb_frames, fb_updated_at = fallback
+            return (
+                fb_frames,
+                fb_updated_at,
+                True,
+                "fallback_snapshot",
+                FALLBACK_SNAPSHOT_WARNING,
+            )
+
+        raise HTTPException(
+            status_code=502,
+            detail=f"Open-Meteo Forecast API verisi alınamadı ve yedek snapshot bulunamadı: {exc}",
+        ) from exc
 
 
 @app.get("/health")
@@ -458,7 +606,9 @@ def get_live_risk(
     day_offset: int = Query(default=0, ge=0, le=2),
     force_refresh: bool = Query(default=False),
 ) -> dict[str, Any]:
-    point_frames, updated_at, from_cache = get_forecast_frames(force_refresh=force_refresh)
+    point_frames, updated_at, from_cache, source, warning = get_forecast_frames(
+        force_refresh=force_refresh
+    )
     feature_names: list[str] = APP_STATE["feature_names"]
     model = APP_STATE["model"]
     explainer = APP_STATE["explainer"]
@@ -540,6 +690,8 @@ def get_live_risk(
         "target_date": actual_dates[0],
         "updated_at": updated_at,
         "from_cache": from_cache,
+        "source": source,
+        "warning": warning,
         "cache_ttl_minutes": CACHE_TTL_SECONDS // 60,
         "threshold": APP_STATE["threshold"],
         "summary": {

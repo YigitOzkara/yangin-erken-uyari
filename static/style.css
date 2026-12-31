@@ -252,6 +252,11 @@ body {
   color: #075985;
 }
 
+.status-pill.warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
 .primary-btn {
   border: 0;
   background: var(--accent);
@@ -666,6 +671,13 @@ body {
   background: #fef2f2;
   color: #991b1b;
   border: 1px solid #fecaca;
+}
+
+.alert-banner.warning {
+  background: #fffbeb;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  border-left: 4px solid #f59e0b;
 }
 
 .alert-banner.info {

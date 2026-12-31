@@ -195,8 +195,10 @@ function initLiveControls() {
 
 async function loadLiveRisk(forceRefresh = false) {
   const errEl = document.getElementById("live-error");
+  const warnEl = document.getElementById("live-warning");
   const refreshBtn = document.getElementById("refresh-btn");
   errEl.classList.add("hidden");
+  warnEl.classList.add("hidden");
   refreshBtn.disabled = true;
 
   try {
@@ -209,12 +211,27 @@ async function loadLiveRisk(forceRefresh = false) {
     const data = await res.json();
     state.liveData = data;
 
+    if (data.warning) {
+      warnEl.textContent = `⚠ ${data.warning}`;
+      warnEl.classList.remove("hidden");
+    }
+
     document.getElementById("target-date-badge").textContent =
       `${data.day_label} • ${formatDateTR(data.target_date)}`;
 
     const cacheBadge = document.getElementById("cache-badge");
-    cacheBadge.textContent = data.from_cache ? "Önbellekten (30 dk)" : "Canlı Güncellendi";
-    cacheBadge.className = `status-pill ${data.from_cache ? "cache" : "live"}`;
+    const sourceLabels = {
+      live: ["Canlı Güncellendi", "live"],
+      cache: ["Önbellekten (2 sa)", "cache"],
+      stale_cache: ["Eski Önbellek", "warn"],
+      fallback_snapshot: ["Yedek Snapshot", "warn"],
+    };
+    const [badgeText, badgeClass] = sourceLabels[data.source] || [
+      data.from_cache ? "Önbellekten" : "Canlı Güncellendi",
+      data.from_cache ? "cache" : "live",
+    ];
+    cacheBadge.textContent = badgeText;
+    cacheBadge.className = `status-pill ${badgeClass}`;
 
     const s = data.summary;
     document.getElementById("kpi-highest-name").textContent = s.highest_point_name;
